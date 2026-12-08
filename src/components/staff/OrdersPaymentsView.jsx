@@ -750,7 +750,6 @@ const OrdersPaymentsView = ({ initialCustomerId = null }) => {
   >
                 <option value="Cash">Cash</option>
                 <option value="GCash">GCash</option>
-                <option value="Bank Transfer">Bank Transfer</option>
               </select>
             </div>
 

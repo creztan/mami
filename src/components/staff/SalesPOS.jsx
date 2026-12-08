@@ -173,7 +173,7 @@ const SalesPOS = ({ initialCustomerId = null }) => {
       setCustomers(custRes.customers);
       setSales(saleRes.sales);
       setCustomerId(correctTarget.customer_id ? String(correctTarget.customer_id) : "");
-      setPaymentMethod(correctTarget.payment_method || "Cash");
+      setPaymentMethod(["Cash", "GCash"].includes(correctTarget.payment_method) ? correctTarget.payment_method : "Cash");
       const restoredCart = [];
       for (const item of correctTarget.items || []) {
         const prod = active.find((p) => p.id === item.product_id);
@@ -261,7 +261,6 @@ const SalesPOS = ({ initialCustomerId = null }) => {
   >
                 <option value="Cash">Cash</option>
                 <option value="GCash">GCash</option>
-                <option value="Bank Transfer">Bank Transfer</option>
               </select>
             </div>
           </div>
