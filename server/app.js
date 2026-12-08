@@ -2119,7 +2119,11 @@ app.get("/api/customers/:id/history", requireAuth, asyncHandler(async (req, res)
 // -------------------------------------------------------------
 app.get("/api/sales", requireAuth, asyncHandler(async (_req, res) => {
   const rows = await db.all(
-    "SELECT *, transaction_number as receipt_no, staff_name as recorded_by_name FROM sales ORDER BY date DESC, time DESC, id DESC"
+    `SELECT *, transaction_number as receipt_no, staff_name as recorded_by_name
+     FROM sales
+     WHERE COALESCE(NULLIF(TRIM(order_type), ''), 'Walk-in') = 'Walk-in'
+       AND COALESCE(notes, '') NOT LIKE 'Customer Order %'
+     ORDER BY date DESC, time DESC, id DESC`
   );
   const sales = await Promise.all(
     rows.map(async (s) => {
@@ -2993,6 +2997,51 @@ app.put("/api/orders/:id", requireAuth, requireStaff, asyncHandler(async (req, r
           );
         }
       }
+
+      const linkedSale = await db.get(
+        "SELECT id, payment_status FROM sales WHERE notes = ? OR notes LIKE ?",
+        [`Customer Order ${target.order_number}`, `Customer Order ${target.order_number}: %`]
+      );
+      if (target.status !== "Cancelled" && status === "Cancelled") {
+        await db.run("UPDATE delivery_batches SET status = 'Cancelled' WHERE order_id = ?", [id]);
+        if (linkedSale) {
+          await db.run("UPDATE sales SET payment_status = 'Voided' WHERE id = ?", [linkedSale.id]);
+        }
+      } else if (linkedSale) {
+        const nextTotal = nextSubtotal + Number(target.delivery_fee || 0);
+        if (linkedSale.payment_status === "Paid") {
+          await db.run(
+            "UPDATE sales SET order_type = ?, subtotal = ?, total_amount = ?, amount_paid = ? WHERE id = ?",
+            [order_type, nextSubtotal, nextTotal, nextTotal, linkedSale.id]
+          );
+        } else {
+          await db.run(
+            "UPDATE sales SET order_type = ?, subtotal = ?, total_amount = ? WHERE id = ?",
+            [order_type, nextSubtotal, nextTotal, linkedSale.id]
+          );
+        }
+        if (prepared.length > 0) {
+          await db.run("DELETE FROM sale_items WHERE sale_id = ?", [linkedSale.id]);
+          for (const p of prepared) {
+            await db.run(
+              `INSERT INTO sale_items (id, sale_id, product_id, product_name, quantity, unit_price, unit, is_water, requires_container_swap, total)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                generateId("sit"),
+                linkedSale.id,
+                p.prod.id,
+                p.prod.name,
+                p.qty,
+                p.prod.price,
+                p.prod.unit,
+                p.prod.is_water,
+                p.prod.requires_container_swap,
+                p.lineTotal
+              ]
+            );
+          }
+        }
+      }
     });
   } catch (err) {
     return res.status(err?.statusCode || 400).json({ error: err instanceof Error ? err.message : "Unable to update order." });
@@ -3033,7 +3082,10 @@ app.post("/api/orders/:id/cancel", requireAuth, requireStaff, asyncHandler(async
     }
     await db.run("UPDATE orders SET status = 'Cancelled', delivery_notes = ? WHERE id = ?", [nextNotes, id]);
     await db.run("UPDATE delivery_batches SET status = 'Cancelled' WHERE order_id = ?", [id]);
-    await db.run("UPDATE sales SET payment_status = 'Voided' WHERE notes LIKE ?", [`%${target.order_number}%`]);
+    await db.run(
+      "UPDATE sales SET payment_status = 'Voided' WHERE notes = ? OR notes LIKE ?",
+      [`Customer Order ${target.order_number}`, `Customer Order ${target.order_number}: %`]
+    );
   });
 
   await logActivity(staff.id, staff.username, staff.role, "ORDER_CANCEL", `Cancelled order ${target.order_number || id} (${reason})`, "Orders");
@@ -3080,8 +3132,8 @@ app.post("/api/payments", requireAuth, requireDeliveryAccess, asyncHandler(async
   const amountPaid = nextStatus === "Paid" ? Number(order.total_amount || 0) : Number(order.total_amount || 0) / 2;
   await db.run("UPDATE orders SET payment_status = ?, payment_method = ? WHERE id = ?", [nextStatus, method, order.id]);
   await db.run(
-    "UPDATE sales SET payment_status = ?, amount_paid = ?, payment_method = ? WHERE notes LIKE ?",
-    [nextStatus, amountPaid, method, `%${order.order_number}%`]
+    "UPDATE sales SET payment_status = ?, amount_paid = ?, payment_method = ? WHERE notes = ? OR notes LIKE ?",
+    [nextStatus, amountPaid, method, `Customer Order ${order.order_number}`, `Customer Order ${order.order_number}: %`]
   );
   await logActivity(
     actor.id,
@@ -3913,6 +3965,7 @@ app.get("/api/admin/sales-summary", requireAuth, requireAdmin, asyncHandler(asyn
   }
 
   let stationSales = [];
+  const coveredOrderNumbers = new Set();
   if (source !== "vending") {
     let salesQuery = "SELECT * FROM sales WHERE payment_status != 'Voided'";
     const params = [];
@@ -3923,6 +3976,13 @@ app.get("/api/admin/sales-summary", requireAuth, requireAdmin, asyncHandler(asyn
     salesQuery += " ORDER BY date DESC, time DESC";
     const rawSales = await db.all(salesQuery, params);
 
+    for (const s of rawSales) {
+      const match = String(s.notes || "").match(/^Customer Order (ORD-[A-Za-z0-9-]+)/);
+      if (match) {
+        coveredOrderNumbers.add(match[1]);
+      }
+    }
+
     stationSales = await Promise.all(
       rawSales.map(async (s) => {
         const items = await db.all("SELECT * FROM sale_items WHERE sale_id = ?", [s.id]);
@@ -3932,6 +3992,7 @@ app.get("/api/admin/sales-summary", requireAuth, requireAdmin, asyncHandler(asyn
           customer_id: s.customer_id,
           customer_name: s.customer_name,
           customer_type: s.customer_type,
+          order_type: s.order_type || "Walk-in",
           payment_method: s.payment_method,
           payment_status: s.payment_status,
           amount_paid: Number(s.amount_paid || 0),
@@ -3964,22 +4025,24 @@ app.get("/api/admin/sales-summary", requireAuth, requireAdmin, asyncHandler(asyn
     ordersQuery += " ORDER BY date DESC, time DESC";
     const rawOrders = await db.all(ordersQuery, params);
 
-    orderPayments = rawOrders.map((o) => {
-      const amount = o.payment_status === "Paid" ? Number(o.total_amount || 0) : Number(o.total_amount || 0) / 2;
-      return {
-        id: `pay_${o.id}`,
-        payment_no: `PAY-${o.order_number.replace(/^ORD-/, "")}`,
-        order_no: o.order_number,
-        order_type: o.order_type,
-        customer_name: o.customer_name,
-        method: o.payment_method,
-        created_at: o.date ? `${o.date}T${o.time || "12:00"}:00` : new Date().toISOString(),
-        amount,
-        order_payment_status: o.payment_status,
-        recorded_by_name: o.assigned_personnel || "Staff",
-        reference_note: o.delivery_notes || o.delivery_address
-      };
-    });
+    orderPayments = rawOrders
+      .filter((o) => !coveredOrderNumbers.has(o.order_number))
+      .map((o) => {
+        const amount = o.payment_status === "Paid" ? Number(o.total_amount || 0) : Number(o.total_amount || 0) / 2;
+        return {
+          id: `pay_${o.id}`,
+          payment_no: `PAY-${o.order_number.replace(/^ORD-/, "")}`,
+          order_no: o.order_number,
+          order_type: o.order_type,
+          customer_name: o.customer_name,
+          method: o.payment_method,
+          created_at: o.date ? `${o.date}T${o.time || "12:00"}:00` : new Date().toISOString(),
+          amount,
+          order_payment_status: o.payment_status,
+          recorded_by_name: o.assigned_personnel || "Staff",
+          reference_note: o.delivery_notes || o.delivery_address
+        };
+      });
   }
 
   let vendingSales = [];

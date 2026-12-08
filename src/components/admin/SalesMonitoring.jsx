@@ -62,7 +62,7 @@ const SalesMonitoring = () => {
           <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
             {[
     { id: "all", label: "All" },
-    { id: "station", label: "Counter Only" },
+    { id: "station", label: "Counter & Orders" },
     { id: "vending", label: "Vending Only" }
   ].map((s) => <button
     key={s.id}
@@ -143,15 +143,16 @@ const SalesMonitoring = () => {
               {source !== "vending" && <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
                   <div className="border-b border-slate-200 px-5 py-3.5">
                     <h2 className="text-sm font-semibold text-slate-900">
-                      Counter Sales ({stationSales.length})
+                      Counter & Order Sales ({stationSales.length})
                     </h2>
                   </div>
-                  {stationSales.length === 0 ? <div className="p-5 text-xs text-slate-500">No counter sales in this period.</div> : <div className="overflow-x-auto">
+                  {stationSales.length === 0 ? <div className="p-5 text-xs text-slate-500">No counter or order sales in this period.</div> : <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                           <tr>
                             <th className="px-5 py-3 font-semibold">Receipt #</th>
                             <th className="px-5 py-3 font-semibold">Customer</th>
+                            <th className="px-5 py-3 font-semibold">Type</th>
                             <th className="px-5 py-3 font-semibold">Method</th>
                             <th className="px-5 py-3 font-semibold">Status</th>
                             <th className="px-5 py-3 font-semibold">Date</th>
@@ -165,6 +166,7 @@ const SalesMonitoring = () => {
                                 {s.receipt_no}
                               </td>
                               <td className="px-5 py-3 text-slate-700">{s.customer_name}</td>
+                              <td className="px-5 py-3 text-slate-600">{s.order_type || "Walk-in"}</td>
                               <td className="px-5 py-3 text-slate-600">{s.payment_method}</td>
                               <td className="px-5 py-3">
                                 <span
@@ -317,6 +319,10 @@ const SalesMonitoring = () => {
                 <div>
                   <span className="block text-slate-400">Date & Time</span>
                   <span className="font-mono">{formatDateTime(selectedSale.created_at)}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-400">Order / Sale Type</span>
+                  <span className="font-semibold text-slate-900">{selectedSale.order_type || "Walk-in"}</span>
                 </div>
                 <div>
                   <span className="block text-slate-400">Payment Method</span>
