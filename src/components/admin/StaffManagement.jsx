@@ -353,8 +353,8 @@ const StaffManagement = () => {
     onChange={(e) => setRole(e.target.value)}
     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
   >
-                <option value="Staff">Staff (Has Login)</option>
-                <option value="Driver">Driver (No Login Needed)</option>
+                <option value="Staff">Staff</option>
+                <option value="Driver">Driver</option>
               </select>
             </div>
 
