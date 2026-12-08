@@ -398,9 +398,15 @@ const SalesPOS = ({ initialCustomerId = null }) => {
                     </td>
                     <td className="px-4 py-3">
                       <span
-    className={`font-semibold ${s.status === "completed" ? "text-emerald-700" : "text-red-700"}`}
+    className={`font-semibold ${s.status === "completed" ? "text-emerald-700" : s.status === "partial" ? "text-amber-700" : "text-red-700"}`}
   >
-                        {s.status === "completed" ? "Completed" : "Voided"}
+                        {s.status === "completed"
+                          ? "Completed"
+                          : s.status === "partial"
+                          ? "Partial"
+                          : s.status === "unpaid"
+                          ? "Unpaid"
+                          : "Voided"}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -413,7 +419,7 @@ const SalesPOS = ({ initialCustomerId = null }) => {
                           <Printer className="h-3 w-3" />
                           {s.print_count > 0 ? "Reprint" : "Print"}
                         </button>
-                        {s.status === "completed" && <>
+                        {s.status !== "voided" && <>
                             <button
     type="button"
     onClick={() => {

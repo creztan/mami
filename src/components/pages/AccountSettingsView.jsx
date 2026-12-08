@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 const AccountSettingsView = ({
   user,
@@ -11,6 +12,9 @@ const AccountSettingsView = ({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
   const [pwdMsg, setPwdMsg] = useState("");
   const [pwdErr, setPwdErr] = useState("");
   const handleSaveProfile = async (e) => {
@@ -152,37 +156,67 @@ const AccountSettingsView = ({
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Current Password
             </label>
-            <input
-    type="password"
-    required
-    value={currentPassword}
-    onChange={(e) => setCurrentPassword(e.target.value)}
-    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-  />
+            <div className="relative">
+              <input
+                type={showCurrentPwd ? "text" : "password"}
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-9 text-xs text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPwd((v) => !v)}
+                aria-label={showCurrentPwd ? "Hide current password" : "Show current password"}
+                className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+              >
+                {showCurrentPwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               New Password
             </label>
-            <input
-    type="password"
-    required
-    value={newPassword}
-    onChange={(e) => setNewPassword(e.target.value)}
-    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-  />
+            <div className="relative">
+              <input
+                type={showNewPwd ? "text" : "password"}
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-9 text-xs text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPwd((v) => !v)}
+                aria-label={showNewPwd ? "Hide new password" : "Show new password"}
+                className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+              >
+                {showNewPwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Confirm New Password
             </label>
-            <input
-    type="password"
-    required
-    value={confirmPassword}
-    onChange={(e) => setConfirmPassword(e.target.value)}
-    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-  />
+            <div className="relative">
+              <input
+                type={showConfirmPwd ? "text" : "password"}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-9 text-xs text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPwd((v) => !v)}
+                aria-label={showConfirmPwd ? "Hide confirm password" : "Show confirm password"}
+                className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+              >
+                {showConfirmPwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
         </div>
 

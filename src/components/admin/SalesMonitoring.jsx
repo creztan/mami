@@ -153,6 +153,7 @@ const SalesMonitoring = () => {
                             <th className="px-5 py-3 font-semibold">Receipt #</th>
                             <th className="px-5 py-3 font-semibold">Customer</th>
                             <th className="px-5 py-3 font-semibold">Method</th>
+                            <th className="px-5 py-3 font-semibold">Status</th>
                             <th className="px-5 py-3 font-semibold">Date</th>
                             <th className="px-5 py-3 text-right font-semibold">Total</th>
                             <th className="px-5 py-3 text-right font-semibold">Details</th>
@@ -165,6 +166,13 @@ const SalesMonitoring = () => {
                               </td>
                               <td className="px-5 py-3 text-slate-700">{s.customer_name}</td>
                               <td className="px-5 py-3 text-slate-600">{s.payment_method}</td>
+                              <td className="px-5 py-3">
+                                <span
+      className={`font-semibold ${s.payment_status === "Paid" ? "text-emerald-700" : s.payment_status === "Partial" ? "text-amber-700" : "text-red-700"}`}
+    >
+                                  {s.payment_status === "Paid" ? "Completed" : s.payment_status || "Unpaid"}
+                                </span>
+                              </td>
                               <td className="px-5 py-3 font-mono text-slate-600 tabular-nums">
                                 {formatDateTime(s.created_at)}
                               </td>

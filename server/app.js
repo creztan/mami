@@ -1057,6 +1057,144 @@ app.put("/api/account/password", requireAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true, message: "Password updated successfully." });
 }));
 
+const passwordResetAttempts = new Map();
+const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+
+function checkPasswordResetRateLimit(req) {
+  const ip = String(req.ip || req.headers["x-forwarded-for"] || "unknown").split(",")[0].trim();
+  const now = Date.now();
+  const recent = (passwordResetAttempts.get(ip) || []).filter((ts) => now - ts < PASSWORD_RESET_WINDOW_MS);
+  if (recent.length >= PASSWORD_RESET_MAX_ATTEMPTS) {
+    const oldest = recent[0];
+    const remainingSeconds = Math.max(1, Math.ceil((PASSWORD_RESET_WINDOW_MS - (now - oldest)) / 1000));
+    return { blocked: true, remainingSeconds };
+  }
+  recent.push(now);
+  passwordResetAttempts.set(ip, recent);
+  return { blocked: false, remainingSeconds: 0 };
+}
+
+function constantTimeSecretMatch(provided, expected) {
+  const providedDigest = crypto.createHash("sha256").update(String(provided || "")).digest();
+  const expectedDigest = crypto.createHash("sha256").update(String(expected || "")).digest();
+  return crypto.timingSafeEqual(providedDigest, expectedDigest);
+}
+
+app.post("/api/auth/forgot-password", asyncHandler(async (req, res) => {
+  const rate = checkPasswordResetRateLimit(req);
+  if (rate.blocked) {
+    return res.status(429).json({
+      remainingSeconds: rate.remainingSeconds,
+      error: `Too many reset attempts. Please try again in ${rate.remainingSeconds} seconds.`
+    });
+  }
+
+  const username = String(req.body?.username || "").trim();
+  const note = String(req.body?.note || "").trim().slice(0, 250);
+  if (!username) {
+    return res.status(400).json({ error: "Please enter your username." });
+  }
+
+  const user = await db.get(
+    "SELECT id, name, username, role, status FROM users WHERE LOWER(username) = LOWER(?)",
+    [username]
+  );
+
+  if (user && user.status === "active" && user.role !== "Driver") {
+    const nowIso = new Date().toISOString();
+    const existingPending = await db.get(
+      "SELECT id FROM password_reset_requests WHERE user_id = ? AND status = 'Pending' LIMIT 1",
+      [user.id]
+    );
+    if (existingPending) {
+      await db.run(
+        "UPDATE password_reset_requests SET note = COALESCE(NULLIF(?, ''), note), created_at = ? WHERE id = ?",
+        [note, nowIso, existingPending.id]
+      );
+    } else {
+      await db.run(
+        `INSERT INTO password_reset_requests (id, user_id, username, requester_name, note, status, resolved_by, resolved_at, created_at)
+         VALUES (?, ?, ?, ?, ?, 'Pending', NULL, NULL, ?)`,
+        [generateId("pwr"), user.id, user.username, user.name, note || null, nowIso]
+      );
+    }
+    await logActivity(
+      user.id,
+      user.username,
+      user.role,
+      "PASSWORD_RESET_REQUEST",
+      `Requested password reset for ${user.username}`,
+      "Authentication"
+    );
+  }
+
+  res.json({
+    ok: true,
+    message:
+      "If an active account matches that username, a password reset request has been sent to the Administrator."
+  });
+}));
+
+app.post("/api/auth/reset-password-with-key", asyncHandler(async (req, res) => {
+  const rate = checkPasswordResetRateLimit(req);
+  if (rate.blocked) {
+    return res.status(429).json({
+      remainingSeconds: rate.remainingSeconds,
+      error: `Too many reset attempts. Please try again in ${rate.remainingSeconds} seconds.`
+    });
+  }
+
+  const configuredRecoveryKey = String(process.env.ADMIN_RECOVERY_KEY || "").trim();
+  if (!configuredRecoveryKey) {
+    return res.status(503).json({
+      error:
+        "Recovery key is not configured on this server. Set ADMIN_RECOVERY_KEY in environment settings or ask an Administrator to approve your reset request."
+    });
+  }
+
+  const username = String(req.body?.username || "").trim();
+  const recoveryKey = String(req.body?.recoveryKey || "").trim();
+  const newPassword = String(req.body?.newPassword || "");
+
+  if (!username || !recoveryKey || !newPassword) {
+    return res.status(400).json({ error: "Username, recovery key, and new password are required." });
+  }
+  if (newPassword.length < 6) {
+    return res.status(400).json({ error: "New password must be at least 6 characters." });
+  }
+
+  const user = await db.get(
+    "SELECT id, name, username, role, status FROM users WHERE LOWER(username) = LOWER(?)",
+    [username]
+  );
+
+  const keyValid = constantTimeSecretMatch(recoveryKey, configuredRecoveryKey);
+  if (!keyValid || !user || user.status !== "active" || user.role === "Driver") {
+    return res.status(401).json({ error: "Invalid username or recovery key." });
+  }
+
+  const nowIso = new Date().toISOString();
+  await db.transaction(async () => {
+    await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(newPassword), user.id]);
+    await db.run("DELETE FROM sessions WHERE user_id = ?", [user.id]);
+    await db.run(
+      "UPDATE password_reset_requests SET status = 'Approved', resolved_by = 'Recovery Key', resolved_at = ? WHERE user_id = ? AND status = 'Pending'",
+      [nowIso, user.id]
+    );
+    await logActivity(
+      user.id,
+      user.username,
+      user.role,
+      "PASSWORD_RESET",
+      `Password reset via server recovery key for ${user.username}`,
+      "Authentication"
+    );
+  });
+
+  res.json({ ok: true, message: "Password has been reset. You can now log in with your new password." });
+}));
+
 app.get("/api/staff", requireAuth, requireAdmin, asyncHandler(async (_req, res) => {
   const rows = await db.all(
     `SELECT id, name, username, role, phone as contact_number, phone, email,
@@ -1069,6 +1207,76 @@ app.get("/api/staff", requireAuth, requireAdmin, asyncHandler(async (_req, res) 
       ORDER BY role ASC, name ASC`
   );
   res.json({ accounts: rows });
+}));
+
+app.get("/api/staff/reset-requests", requireAuth, requireAdmin, asyncHandler(async (_req, res) => {
+  const requests = await db.all(
+    `SELECT r.id, r.user_id, r.username, r.requester_name, r.note, r.status,
+            r.resolved_by, r.resolved_at, r.created_at, u.role
+       FROM password_reset_requests r
+       LEFT JOIN users u ON u.id = r.user_id
+      ORDER BY CASE WHEN r.status = 'Pending' THEN 0 ELSE 1 END, r.created_at DESC
+      LIMIT 30`
+  );
+  res.json({ requests });
+}));
+
+app.post("/api/staff/reset-requests/:id/resolve", requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+  const admin = req.user;
+  const id = String(req.params.id || "").trim();
+  const action = String(req.body?.action || "").trim().toLowerCase();
+  const newPassword = String(req.body?.new_password || "");
+
+  const reqRow = await db.get("SELECT * FROM password_reset_requests WHERE id = ?", [id]);
+  if (!reqRow) {
+    return res.status(404).json({ error: "Password reset request not found." });
+  }
+  if (reqRow.status !== "Pending") {
+    return res.status(400).json({ error: "This reset request has already been resolved." });
+  }
+
+  const nowIso = new Date().toISOString();
+  if (action === "dismiss") {
+    await db.run(
+      "UPDATE password_reset_requests SET status = 'Dismissed', resolved_by = ?, resolved_at = ? WHERE id = ?",
+      [admin.name, nowIso, id]
+    );
+    await logActivity(
+      admin.id,
+      admin.username,
+      admin.role,
+      "PASSWORD_RESET_DISMISSED",
+      `Dismissed password reset request for ${reqRow.username}`,
+      "Authentication"
+    );
+    return res.json({ ok: true });
+  }
+
+  if (action !== "approve") {
+    return res.status(400).json({ error: "Action must be approve or dismiss." });
+  }
+  if (newPassword.length < 6) {
+    return res.status(400).json({ error: "Temporary password must be at least 6 characters." });
+  }
+
+  await db.transaction(async () => {
+    await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPassword(newPassword), reqRow.user_id]);
+    await db.run("DELETE FROM sessions WHERE user_id = ?", [reqRow.user_id]);
+    await db.run(
+      "UPDATE password_reset_requests SET status = 'Approved', resolved_by = ?, resolved_at = ? WHERE id = ?",
+      [admin.name, nowIso, id]
+    );
+    await logActivity(
+      admin.id,
+      admin.username,
+      admin.role,
+      "PASSWORD_RESET_APPROVED",
+      `Reset password for ${reqRow.username} per reset request`,
+      "Authentication"
+    );
+  });
+
+  res.json({ ok: true, message: `Password reset for ${reqRow.username}.` });
 }));
 
 app.post("/api/staff", requireAuth, requireAdmin, asyncHandler(async (req, res) => {
@@ -1919,7 +2127,14 @@ app.get("/api/sales", requireAuth, asyncHandler(async (_req, res) => {
       return {
         ...s,
         created_at: `${s.date} ${s.time}`,
-        status: s.payment_status === "Voided" ? "voided" : "completed",
+        status:
+          s.payment_status === "Voided"
+            ? "voided"
+            : s.payment_status === "Unpaid"
+            ? "unpaid"
+            : s.payment_status === "Partial"
+            ? "partial"
+            : "completed",
         print_count: 0,
         items
       };
@@ -2635,6 +2850,9 @@ app.put("/api/orders/:id", requireAuth, requireStaff, asyncHandler(async (req, r
   if (!target) return res.status(404).json({ error: "Order not found." });
 
   const status = req.body?.status || target.status;
+  if (status === "Completed" && target.payment_status !== "Paid") {
+    return res.status(400).json({ error: "Cannot mark an unpaid or partially paid order as Completed." });
+  }
   const order_type = req.body?.order_type || target.order_type;
   const requested_schedule = req.body?.requested_datetime || req.body?.requested_schedule || target.requested_schedule;
   const notes = req.body?.notes !== undefined ? String(req.body.notes) : target.delivery_notes;
@@ -3716,6 +3934,7 @@ app.get("/api/admin/sales-summary", requireAuth, requireAdmin, asyncHandler(asyn
           customer_type: s.customer_type,
           payment_method: s.payment_method,
           payment_status: s.payment_status,
+          amount_paid: Number(s.amount_paid || 0),
           total_amount: Number(s.total_amount || 0),
           created_at: s.date ? `${s.date}T${s.time || "12:00"}:00` : new Date().toISOString(),
           date: s.date,
@@ -3793,7 +4012,10 @@ app.get("/api/admin/sales-summary", requireAuth, requireAdmin, asyncHandler(asyn
     }));
   }
 
-  const stationCounterSum = stationSales.reduce((acc, s) => acc + s.total_amount, 0);
+  const stationCounterSum = stationSales.reduce(
+    (acc, s) => acc + (s.payment_status === "Paid" ? s.total_amount : s.payment_status === "Partial" ? s.amount_paid : 0),
+    0
+  );
   const orderPaymentsSum = orderPayments.reduce((acc, p) => acc + p.amount, 0);
   const stationTotal = stationCounterSum + orderPaymentsSum;
   const vendingTotal = vendingSales.reduce((acc, vs) => acc + vs.amount, 0);
@@ -4184,7 +4406,10 @@ app.get("/api/search", requireAuth, asyncHandler(async (req, res) => {
 
 app.get("/api/staff/overview", requireAuth, asyncHandler(async (_req, res) => {
   const today = new Date().toISOString().slice(0, 10);
-  const todaySales = await db.get("SELECT COUNT(*) as cnt, COALESCE(SUM(total_amount), 0) as tot FROM sales WHERE date = ?", [today]);
+  const todaySales = await db.get(
+    "SELECT COUNT(CASE WHEN payment_status = 'Paid' THEN 1 END) as cnt, COALESCE(SUM(CASE WHEN payment_status != 'Voided' THEN amount_paid ELSE 0 END), 0) as tot FROM sales WHERE date = ?",
+    [today]
+  );
   const openOrdersRow = await db.get("SELECT COUNT(*) as cnt FROM orders WHERE status NOT IN ('Delivered', 'Completed', 'Cancelled')");
   const activeDeliveriesRow = await db.get("SELECT COUNT(*) as cnt FROM orders WHERE order_type = 'Delivery' AND status IN ('Pending', 'Preparing', 'Out for Delivery')");
   const unreturnedRow = await db.get("SELECT COALESCE(SUM(quantity), 0) as cnt FROM containers WHERE action_type = 'borrowed' AND status = 'Open'");

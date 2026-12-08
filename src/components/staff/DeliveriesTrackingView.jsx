@@ -57,7 +57,7 @@ const DeliveriesTrackingView = ({
   const [collectAmount, setCollectAmount] = useState("");
   const [collectMethod, setCollectMethod] = useState("Cash");
   const [copiedToken, setCopiedToken] = useState(null);
-  const [activeDeliveryTab, setActiveDeliveryTab] = useState("all");
+  const [activeDeliveryTab, setActiveDeliveryTab] = useState("drivers");
   const [splitTarget, setSplitTarget] = useState(null);
   const [splitBatches, setSplitBatches] = useState([]);
   const [splitMode, setSplitMode] = useState("drivers");
@@ -746,7 +746,6 @@ const DeliveriesTrackingView = ({
 
       <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2 w-fit shadow-xs">
         {[
-          { id: "all", label: "Show All" },
           { id: "drivers", label: "Driver Status & Load" },
           { id: "map", label: "Route Map" },
           { id: "deliveries", label: "Deliveries List" }
@@ -757,9 +756,7 @@ const DeliveriesTrackingView = ({
             onClick={() => setActiveDeliveryTab(tab.id)}
             className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
               activeDeliveryTab === tab.id
-                ? tab.id === "all"
-                  ? "bg-slate-900 text-white shadow-sm"
-                  : "bg-sky-600 text-white shadow-sm"
+                ? "bg-sky-600 text-white shadow-sm"
                 : "text-slate-700 hover:bg-slate-100"
             }`}
           >
@@ -1013,7 +1010,7 @@ const DeliveriesTrackingView = ({
           </div>
         </form>}
 
-      {(activeDeliveryTab === "all" || activeDeliveryTab === "drivers") && (
+      {activeDeliveryTab === "drivers" && (
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1135,7 +1132,7 @@ const DeliveriesTrackingView = ({
       </div>
       )}
 
-      {(activeDeliveryTab === "all" || activeDeliveryTab === "map") && (
+      {activeDeliveryTab === "map" && (
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
@@ -1345,7 +1342,7 @@ const DeliveriesTrackingView = ({
       </div>
       )}
 
-      {(activeDeliveryTab === "all" || activeDeliveryTab === "deliveries") && (
+      {activeDeliveryTab === "deliveries" && (
       <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 w-fit">
         {["All", "Pending", "Preparing", "Out for Delivery", "Delivered", "Cancelled"].map(

@@ -260,6 +260,17 @@ const DDL_STATEMENTS = [
     created_at VARCHAR(64) NOT NULL,
     expires_at VARCHAR(64) NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS password_reset_requests (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    username VARCHAR(100) NOT NULL,
+    requester_name VARCHAR(150) NOT NULL,
+    note TEXT DEFAULT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+    resolved_by VARCHAR(150) DEFAULT NULL,
+    resolved_at VARCHAR(64) DEFAULT NULL,
+    created_at VARCHAR(64) NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS app_meta (
     meta_key VARCHAR(64) PRIMARY KEY,
     meta_value TEXT NOT NULL

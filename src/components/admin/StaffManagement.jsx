@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Edit2, Plus, UserCheck, UserX } from "lucide-react";
+import { Edit2, Eye, EyeOff, KeyRound, Plus, UserCheck, UserX } from "lucide-react";
 import { apiFetch, formatDateTime } from "../../lib/api";
 const VEHICLE_PRESETS = [
   "Tricycle",
@@ -20,6 +20,7 @@ const StaffManagement = () => {
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showStaffPassword, setShowStaffPassword] = useState(false);
   const [role, setRole] = useState("Staff");
   const [availability, setAvailability] = useState("Available");
   const [vehicleType, setVehicleType] = useState("Tricycle");
@@ -27,11 +28,18 @@ const StaffManagement = () => {
   const [minLoadCapacity, setMinLoadCapacity] = useState("1");
   const [maxLoadCapacity, setMaxLoadCapacity] = useState("10");
   const [contactNumber, setContactNumber] = useState("");
+  const [resetRequests, setResetRequests] = useState([]);
+  const [tempPasswords, setTempPasswords] = useState({});
+  const [resolvingId, setResolvingId] = useState(null);
   const loadAccounts = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch("/api/staff");
-      setAccounts(Array.isArray(res.accounts) ? res.accounts : []);
+      const [staffRes, reqRes] = await Promise.all([
+        apiFetch("/api/staff"),
+        apiFetch("/api/staff/reset-requests").catch(() => ({ requests: [] }))
+      ]);
+      setAccounts(Array.isArray(staffRes.accounts) ? staffRes.accounts : []);
+      setResetRequests(Array.isArray(reqRes.requests) ? reqRes.requests : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load staff accounts.");
     } finally {
@@ -177,6 +185,40 @@ const StaffManagement = () => {
       setError(err instanceof Error ? err.message : "Unable to update staff status.");
     }
   };
+  const handleResolveResetRequest = async (reqItem, action) => {
+    setError("");
+    setSuccess("");
+    const newPassword = String(tempPasswords[reqItem.id] || "");
+    if (action === "approve" && newPassword.length < 6) {
+      setError(`Enter a temporary password (min 6 characters) for ${reqItem.username}.`);
+      return;
+    }
+    setResolvingId(reqItem.id);
+    try {
+      await apiFetch(`/api/staff/reset-requests/${reqItem.id}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({
+          action,
+          ...(action === "approve" ? { new_password: newPassword } : {})
+        })
+      });
+      setTempPasswords((prev) => {
+        const next = { ...prev };
+        delete next[reqItem.id];
+        return next;
+      });
+      setSuccess(
+        action === "approve"
+          ? `Temporary password saved for "${reqItem.username}". Share it with the staff member to log in.`
+          : `Dismissed password reset request for "${reqItem.username}".`
+      );
+      await loadAccounts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to resolve password reset request.");
+    } finally {
+      setResolvingId(null);
+    }
+  };
   return <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -204,6 +246,63 @@ const StaffManagement = () => {
       {error && !showForm && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
           {error}
         </div>}
+
+      {resetRequests.some((r) => r.status === "Pending") && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+            <KeyRound className="h-4 w-4 text-amber-700" />
+            Pending Password Reset Requests
+          </div>
+          <div className="space-y-2.5">
+            {resetRequests
+              .filter((r) => r.status === "Pending")
+              .map((reqItem) => (
+                <div
+                  key={reqItem.id}
+                  className="rounded-lg border border-amber-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-semibold text-slate-900">
+                      {reqItem.requester_name}{" "}
+                      <span className="font-mono text-slate-600">({reqItem.username})</span>
+                    </div>
+                    <div className="text-slate-500">
+                      Requested {formatDateTime(reqItem.created_at)}
+                      {reqItem.note ? ` · Note: ${reqItem.note}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={tempPasswords[reqItem.id] || ""}
+                      onChange={(e) =>
+                        setTempPasswords((prev) => ({ ...prev, [reqItem.id]: e.target.value }))
+                      }
+                      placeholder="New temp password (min 6)"
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={resolvingId === reqItem.id}
+                      onClick={() => handleResolveResetRequest(reqItem, "approve")}
+                      className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60"
+                    >
+                      {resolvingId === reqItem.id ? "Saving..." : "Set Temp Password"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resolvingId === reqItem.id}
+                      onClick={() => handleResolveResetRequest(reqItem, "dismiss")}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {showForm && <form
     onSubmit={handleSubmit}
@@ -279,14 +378,24 @@ const StaffManagement = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {needsCredentialsForStaff ? "Temporary Password" : "New Password (optional)"}
                 </label>
-                <input
-                  type="password"
-                  required={needsCredentialsForStaff}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-                  placeholder="Minimum 6 characters"
-                />
+                <div className="relative">
+                  <input
+                    type={showStaffPassword ? "text" : "password"}
+                    required={needsCredentialsForStaff}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-9 text-xs text-slate-900"
+                    placeholder="Minimum 6 characters"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowStaffPassword((v) => !v)}
+                    aria-label={showStaffPassword ? "Hide password" : "Show password"}
+                    className="absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400 hover:text-slate-600"
+                  >
+                    {showStaffPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
             </>}
 
